@@ -11,21 +11,21 @@
 - Uninstalling the web add-on no longer deletes `/etc/clp-phpctl/clp-phpctl.conf`.
 - Tests: `tests/release.sh`.
 
-## Unreleased - web page hides distro targets this release does not ship
+### web page hides distro targets this release does not ship
 
 - The source selector listed "distro (not available)" for every PHP version the distro archive lacks (on Ubuntu noble all but
   8.3). The web page now leaves it out, and its reason line, using the `unavailable` field of `status --json`, and shows one note
   under the table. A version already on the distro source still shows it. If nothing is left to switch to, the selector is
   replaced by "No other source available"; Rollback stays. Other sources and the CLI are unchanged.
 
-## Unreleased - say why 8.1 and 8.4 cannot be switched
+### say why 8.1 and 8.4 cannot be switched
 
 - The web page showed "Used by CloudPanel, switching disabled" for both. `status --json` now has `critical_reason`
   (empty for switchable versions), shown by the web page, human `status` and the CLI `switch` refusal. 8.1: the panel runs on it
   (`clp-php-fpm.service`), and `clpctl` and panel updates call it. 8.4: CloudPanel makes it the default command-line `php`
   (Composer, WP-CLI). The set of blocked versions is unchanged.
 
-## Unreleased - faster `status` (web page sat on "Loading...")
+### faster `status` (web page sat on "Loading...")
 
 - `status --json` took about 20 s from the CLI and 28 s through the helper with 10 PHP versions: about 30 `apt-cache` calls
   (policy per version for the source, again for the unavailable sources, and the distro version list rebuilt for every version
@@ -36,7 +36,7 @@
 - Now about 3 s (CLI and helper); output unchanged. `tests/status-perf.sh` checks the output against the unbatched path
   (test hook `CLP_PHPCTL_TEST_NO_PREFETCH`, inert outside test mode), the number of `apt-cache` calls and a 12 s bound.
 
-## Unreleased - security fixes (review 2026-12-21: H1, M1-M6, L1-L11, I1-I3) and PHP 8.5 fixes
+### security fixes (review 2026-12-21: H1, M1-M6, L1-L11, I1-I3) and PHP 8.5 fixes
 
 - **H1 crash safety.** Real switch/rollback keep a journal `/var/lib/clp-phpctl/<ver>/pending.json`; traps for
   EXIT/INT/TERM/HUP roll back (idempotent, non-reentrant); new `clp-phpctl recover` (also run first by switch, rollback and the
