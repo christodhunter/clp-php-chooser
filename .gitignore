@@ -1,0 +1,15 @@
+test-sites/credentials.txt
+backup-before-fix/
+reports/
+dist/
+.DS_Store
+._*
+__pycache__/
+*.pyc
+.env
+.env.*
+*.pem
+*.key
+*.secret
+*.pw
+.claude/settings.local.json

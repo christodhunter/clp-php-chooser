@@ -1,0 +1,371 @@
+#!/usr/bin/env bash
+# clp-phpctl-patcher - keeps the "PHP Sources" menu link (Twig) and the /phpctl/ nginx block alive in CloudPanel.
+#   status [--json] | check | apply [--wait S] [--settle S] [--quiet] | remove [--wait S]
+# Fail-safe: every file is only touched when its anchor line appears exactly once, new content is validated
+# (nginx -t with the candidate in place, Twig lint through the panel's own console), replaced atomically, and
+# every touched file is restored byte for byte when any later step fails.
+# Exit: 0 ok / nothing to do / deferred, 1 failed (rolled back), 2 paused (anchor changed; nothing touched), 3 usage, 4 not root.
+set -uo pipefail
+
+SELF=$(readlink -f "${BASH_SOURCE[0]}"); HERE=$(dirname "$SELF")
+# shellcheck source=patcher-lib.sh
+. "$HERE/patcher-lib.sh"
+
+APP=/home/clp/htdocs/app/files
+NGX_CONF=/home/clp/services/nginx/nginx.conf
+VHOST=/home/clp/services/nginx/sites-enabled/cloudpanel.conf
+PANEL_URL=https://127.0.0.1:8443
+STATE=/var/lib/clp-phpctl
+STATE_FILE=$STATE/patch-state.json
+PRISTINE=$STATE/pristine
+LOCK_DIR=/run/clp-phpctl-locks    # root-only 0700
+LOCK=$LOCK_DIR/patcher.lock
+LOG=/var/log/clp-phpctl-patcher.log
+NGX_BLOCK=$HERE/nginx.block; [ -f "$NGX_BLOCK" ] || NGX_BLOCK=$HERE/../nginx/phpctl.block.conf
+TWIG_BLOCK=$HERE/twig.block
+
+T_NAME=(nginx twig-frontend twig-admin)
+T_KIND=(nginx twig twig)
+T_PATH=("$VHOST" "$APP/templates/Frontend/Partial/header.html.twig" "$APP/templates/Admin/Partial/header.html.twig")
+T_ANCHOR=('  try_files $uri $uri/ /index.php?$args;' '        <li class="user-avatar">' '        <li class="user-avatar">')
+T_BLOCK=("$NGX_BLOCK" "$TWIG_BLOCK" "$TWIG_BLOCK")
+
+# command lines of CloudPanel's updater: "/bin/bash /usr/bin/clp-update" and dpkg's maintainer scripts of the cloudpanel package
+UPDATE_RE='^(/usr)?/bin/(ba)?sh( -[a-zA-Z]+)* (/usr/bin/clp-update|/var/lib/dpkg/info/cloudpanel\.(postinst|preinst|prerm))( |$)'
+
+QUIET=0
+log() { local l=$1; shift; printf '%s %s %s\n' "$(date -u +%FT%TZ)" "$l" "$*" >>"$LOG" 2>/dev/null; [ "$QUIET" = 1 ] && [ "$l" = INFO ] || printf '%s %s\n' "$l" "$*"; }
+code() { curl -sk -o /dev/null -m 10 -w '%{http_code}' "$1" 2>/dev/null || true; }
+now() { date -u +%FT%TZ; }
+cp_version() { dpkg-query -W -f='${Version}' cloudpanel 2>/dev/null || echo unknown; }
+
+nginx_t() {
+  if pl_hook CLP_PATCHER_TEST_NGINX_FAIL && grep -q '# BEGIN clp-php-chooser' "$VHOST" 2>/dev/null; then echo "test hook: nginx -t failure"; return 1; fi
+  nginx -t -c "$NGX_CONF" 2>&1
+}
+nginx_reload() {
+  if pl_hook CLP_PATCHER_TEST_RELOAD_FAIL && grep -q '# BEGIN clp-php-chooser' "$VHOST" 2>/dev/null; then echo "test hook: reload failure"; return 1; fi
+  systemctl reload clp-nginx 2>&1 && sleep 1
+}
+purge_cache() {
+  # never walk through a symlink planted by the clp user: the cache path must resolve to itself below the real app dir (L1)
+  local c="$APP/var/cache/prod/twig" realapp
+  realapp=$(readlink -f "$APP" 2>/dev/null)
+  if [ -z "$realapp" ] || [ "$(readlink -f "$APP/var/cache/prod" 2>/dev/null)" != "$realapp/var/cache/prod" ]; then
+    log WARN "not purging the Twig cache: $APP/var/cache/prod is missing or reaches outside the app tree"; return 0
+  fi
+  [ ! -L "$c" ] || rm -f "$c"
+  rm -rf --one-file-system "$c"
+  install -d -m 755 -o clp -g clp "$c"
+  sleep 2     # opcache.revalidate_freq=2: until then php-fpm may still serve the old compiled template
+}
+hook_kill() { pl_hook CLP_PATCHER_TEST_KILL_AT "$1" && { echo "test hook: SIGKILL at $1" >&2; kill -9 $$; }; return 0; }
+lint_twig() { # file -> 0 ok
+  [ -x /usr/bin/php8.1 ] && [ -f "$APP/bin/console" ] || return 0
+  ( cd "$APP" && runuser -u clp -- /usr/bin/php8.1 -c /home/clp/services/php-fpm/cli/php.ini bin/console lint:twig --no-interaction "$1" ) 2>&1
+}
+
+# ---------- preconditions ----------
+busy_reason() {
+  pl_hook CLP_PATCHER_TEST_DPKG_BUSY && { echo "test hook: dpkg busy"; return 0; }
+  if fuser -s /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock 2>/dev/null; then echo "dpkg/apt lock is held"; return 0; fi
+  [ -z "$(dpkg --audit 2>&1)" ] || { echo "dpkg --audit reports a half-configured package"; return 0; }
+  systemctl is-active --quiet clp-nginx || { echo "clp-nginx is not active"; return 0; }
+  systemctl is-active --quiet clp-php-fpm || { echo "clp-php-fpm is not active"; return 0; }
+  # only root's own update processes count (L5): "-u root" plus an anchored command line, so another user's process whose
+  # arguments merely mention clp-update can no longer stall the patcher. dpkg itself is covered by the lock check above.
+  pgrep -u root -f "$UPDATE_RE" >/dev/null 2>&1 && { echo "a CloudPanel update is running"; return 0; }
+  [ -f "$APP/bin/console" ] && [ -d "$APP/templates/Frontend/Partial" ] || { echo "CloudPanel app tree incomplete"; return 0; }
+  return 1
+}
+wait_idle() { # seconds -> 0 when idle
+  local w=${1:-0} t=0 r
+  while r=$(busy_reason); do
+    [ "$t" -ge "$w" ] && { BUSY="$r"; return 1; }
+    sleep 2; t=$((t+2))
+  done
+  return 0
+}
+
+# ---------- state ----------
+write_state() { # STATE REASON RESULT   (uses T_STAT/T_PSHA/T_ASHA arrays)
+  local i first=1 tmp="$STATE_FILE.tmp.$$"
+  {
+    printf '{"state":"%s","reason":"%s","last_result":"%s","cloudpanel_version":"%s","last_run":"%s","files":{' \
+      "$1" "$(pl_json_esc "$2")" "$3" "$(pl_json_esc "$VER")" "$(now)"
+    for i in 0 1 2; do
+      [ $first = 1 ] || printf ','; first=0
+      printf '"%s":{"path":"%s","status":"%s","pristine_sha256":"%s","patched_sha256":"%s"}' \
+        "${T_NAME[i]}" "${T_PATH[i]}" "${T_STAT[i]:-unknown}" "${T_PSHA[i]:-}" "${T_ASHA[i]:-}"
+    done
+    printf '}}\n'
+  } >"$tmp" && chmod 600 "$tmp" && mv -f "$tmp" "$STATE_FILE"
+}
+saved_field() { [ -f "$STATE_FILE" ] && sed -n "s/.*\"$1\":\"\([^\"]*\)\".*/\1/p" "$STATE_FILE" | head -1; }
+
+# ---------- planning ----------
+declare -a PROB HAS CHG EXISTS TMP ORIGSHA T_STAT T_PSHA T_ASHA TOUCHED
+plan() { # MODE apply|remove ; needs $W
+  local mode=$1 i f ms n
+  PROB=(); HAS=(); CHG=(); EXISTS=(); T_STAT=(); T_PSHA=(); T_ASHA=()
+  for i in 0 1 2; do
+    f=${T_PATH[i]}; PROB[i]=""; HAS[i]=0; CHG[i]=0; EXISTS[i]=1; T_STAT[i]=ok
+    if [ ! -f "$f" ]; then
+      EXISTS[i]=0; T_STAT[i]=missing
+      [ "$i" = 2 ] || PROB[i]="file missing: $f"
+      continue
+    fi
+    ms=$(pl_marker_state "$f" "${T_KIND[i]}")
+    if [ "$ms" = corrupt ]; then PROB[i]="markers corrupt in $f"; T_STAT[i]=markers_corrupt; continue; fi
+    [ "$ms" = ok ] && HAS[i]=1
+    pl_strip "$f" "${T_KIND[i]}" >"$W/base.$i"
+    T_PSHA[i]=$(pl_sha "$W/base.$i")
+    if [ "$mode" = apply ]; then
+      n=$(pl_count_anchor "$W/base.$i" "${T_ANCHOR[i]}")
+      if [ "$n" -ne 1 ]; then PROB[i]="anchor changed in $f (found $n, expected 1)"; T_STAT[i]=$([ "$n" = 0 ] && echo anchor_missing || echo anchor_multiple); continue; fi
+    fi
+  done
+  # desired content
+  for i in 0 1 2; do
+    [ "${EXISTS[i]}" = 1 ] && [ -z "${PROB[i]}" ] || continue
+    if [ "$mode" = remove ]; then cp "$W/base.$i" "$W/cand.$i"
+    elif [ "$i" != 0 ] && [ -n "${PROB[0]}" ] && [ "${HAS[0]}" = 0 ]; then
+      cp "$W/base.$i" "$W/cand.$i"            # no working nginx block: do not show a dead link
+      [ "${HAS[i]}" = 0 ] && T_STAT[i]=skipped_no_nginx
+    else
+      pl_insert "$W/base.$i" "${T_KIND[i]}" "${T_ANCHOR[i]}" "${T_BLOCK[i]}" >"$W/cand.$i"
+    fi
+    cmp -s "$W/cand.$i" "${T_PATH[i]}" || CHG[i]=1
+    T_ASHA[i]=$(pl_sha "$W/cand.$i")
+    [ "${T_STAT[i]}" = ok ] && T_STAT[i]=$([ "$mode" = apply ] && echo patched || echo unpatched)
+  done
+}
+problems() { local i s=""; for i in 0 1 2; do [ -n "${PROB[i]}" ] && s+="${s:+; }${PROB[i]}"; done; printf '%s' "$s"; }
+save_pristine() {
+  local i d="$PRISTINE/$VER"
+  mkdir -p "$d"; chmod 700 "$PRISTINE" "$d"
+  for i in 0 1 2; do
+    [ "${EXISTS[i]}" = 1 ] && [ -z "${PROB[i]}" ] || continue
+    [ -f "$d/${T_NAME[i]}.pristine" ] && [ "$(pl_sha "$d/${T_NAME[i]}.pristine")" = "${T_PSHA[i]}" ] && continue
+    cp "$W/base.$i" "$d/${T_NAME[i]}.pristine"
+  done
+}
+
+cleanup_stale() {
+  local i d
+  for i in 0 1 2; do
+    d=$(dirname "${T_PATH[i]}")
+    rm -f "$d"/.*.clp-phpctl.tmp.* 2>/dev/null
+  done
+  rm -f "$STATE"/patch-state.json.tmp.*
+}
+
+# ---------- transaction ----------
+# stage_file SRC DEST ATTRREF -> prints the path of a new file in DEST's directory holding SRC's bytes, with ATTRREF's mode and
+# owner. SRC lives in the root-only work dir. The name is random (96 bits) and install(1) unlinks an existing name before it
+# creates the file, so a symlink planted by the clp user in its own directory is never written through (L1).
+stage_file() {
+  local src=$1 dest=$2 ref=$3 t m u g
+  t="$(dirname "$dest")/.$(basename "$dest").clp-phpctl.tmp.$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  m=$(stat -c %a "$ref") && u=$(stat -c %u "$ref") && g=$(stat -c %g "$ref") || return 1
+  install -T -m "$m" -o "$u" -g "$g" "$src" "$t" || { rm -f "$t"; return 1; }
+  printf '%s' "$t"
+}
+# staged_ok i -> the staged file is still a regular file with exactly the validated bytes (the clp user owns the directory
+# and could swap it between the lint and the rename; this narrows that window to the sha check and the mv)
+staged_ok() { [ -f "${TMP[$1]}" ] && [ ! -L "${TMP[$1]}" ] && [ "$(pl_sha "${TMP[$1]}")" = "${T_ASHA[$1]}" ]; }
+
+restore_file() { # i
+  local f=${T_PATH[$1]} t
+  t=$(stage_file "$W/orig.$1" "$f" "$W/orig.$1") && mv -f "$t" "$f"
+  [ "$(pl_sha "$f")" = "${ORIGSHA[$1]}" ] || log CRITICAL "restore of $f does not match the original bytes"
+}
+rollback() { # reason
+  local j rc=1
+  log ERROR "rolling back: $1"
+  rm -f "${TMP[@]}" 2>/dev/null
+  for ((j=${#TOUCHED[@]}-1; j>=0; j--)); do restore_file "${TOUCHED[j]}"; done
+  purge_cache
+  if [ "${CHG[0]:-0}" = 1 ] && [ "${#TOUCHED[@]}" -gt 0 ]; then
+    if nginx_t >/dev/null; then nginx_reload >/dev/null || log CRITICAL "nginx reload failed after rollback"; else log CRITICAL "nginx -t still failing after rollback; check $VHOST"; fi
+  fi
+  rm -f "$STATE/pending"
+  write_state paused "$1 (rolled back)" failed
+  rm -rf "$W"; exit $rc
+}
+health() { # BASE_LOGIN
+  pl_hook CLP_PATCHER_TEST_HEALTH_FAIL && [ "${HEALTH_HOOK:-0}" = 1 ] && { echo "test hook: health failure"; return 1; }
+  local c; c=$(code "$PANEL_URL/login")
+  [ "$c" = "$1" ] && [ "$c" != 000 ] || { echo "/login answered $c (was $1)"; return 1; }
+  if [ -f /opt/clp-php-chooser/auth/auth.php ] && [ "${REQUIRE_PHPCTL:-0}" = 1 ]; then
+    c=$(code "$PANEL_URL/phpctl/"); [ "$c" = 302 ] || { echo "/phpctl/ answered $c, expected 302"; return 1; }
+  fi
+  return 0
+}
+
+run_transaction() { # MODE apply|remove
+  local mode=$1 i any=0 out base_login
+  for i in 0 1 2; do [ "${CHG[i]}" = 1 ] && any=1; done
+  if [ $any = 0 ]; then return 10; fi
+  base_login=$(code "$PANEL_URL/login")
+  TMP=(); TOUCHED=(); ORIGSHA=()
+  for i in 0 1 2; do
+    [ "${CHG[i]}" = 1 ] || continue
+    cp -p "${T_PATH[i]}" "$W/orig.$i"; ORIGSHA[i]=$(pl_sha "$W/orig.$i")
+    TMP[i]=$(stage_file "$W/cand.$i" "${T_PATH[i]}" "$W/orig.$i") || { rm -f "${TMP[@]}"; log ERROR "cannot write temp file for ${T_NAME[i]}"; return 11; }
+  done
+  hook_kill after_temp
+  if [ "$mode" = apply ]; then
+    for i in 1 2; do
+      [ "${CHG[i]}" = 1 ] || continue
+      out=$(lint_twig "${TMP[i]}") || { log ERROR "Twig lint failed for ${T_NAME[i]}: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; rm -f "${TMP[@]}"; LINT_FAIL="Twig lint failed for ${T_NAME[i]}"; return 12; }
+    done
+  fi
+  for i in 0 1 2; do
+    [ "${CHG[i]}" = 1 ] || continue
+    staged_ok "$i" || { rm -f "${TMP[@]}" 2>/dev/null; log ERROR "staged file for ${T_NAME[i]} was modified or replaced before install; nothing changed"; return 13; }
+  done
+  echo "reload purge" >"$STATE/pending"
+  if [ "${CHG[0]}" = 1 ]; then
+    staged_ok 0 || { rm -f "${TMP[@]}" 2>/dev/null; rm -f "$STATE/pending"; log ERROR "staged nginx file was replaced; nothing changed"; return 13; }
+    mv -f "${TMP[0]}" "$VHOST"; TOUCHED+=(0)
+    hook_kill after_nginx_mv
+    out=$(nginx_t) || { rm -f "${TMP[@]}" 2>/dev/null; log ERROR "nginx -t: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; rollback "nginx -t failed with the candidate"; }
+  fi
+  for i in 1 2; do
+    [ "${CHG[i]}" = 1 ] || continue
+    staged_ok "$i" || { rm -f "${TMP[@]}" 2>/dev/null; rollback "staged file for ${T_NAME[i]} was replaced before install"; }
+    mv -f "${TMP[i]}" "${T_PATH[i]}"; TOUCHED+=($i)
+  done
+  purge_cache
+  if [ "${CHG[0]}" = 1 ]; then out=$(nginx_reload) || rollback "nginx reload failed: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; fi
+  [ "$mode" = apply ] && HEALTH_HOOK=1
+  REQUIRE_PHPCTL=$([ "$mode" = apply ] && echo 1 || echo 0)
+  out=$(health "$base_login") || rollback "health check failed: $out"
+  rm -f "$STATE/pending"
+  return 0
+}
+
+pending_recovery() { # a killed run left work half done: finish purge/reload, or cut our block if nginx is broken
+  [ -f "$STATE/pending" ] || return 0
+  log WARN "recovering from an interrupted run"
+  purge_cache
+  if nginx_t >/dev/null; then nginx_reload >/dev/null || log WARN "reload failed during recovery"; rm -f "$STATE/pending"; return 0; fi
+  log ERROR "nginx -t fails after an interrupted run; removing our block"
+  local t o; t=$(mktemp -d "$STATE/work.XXXXXX"); pl_strip "$VHOST" nginx >"$t/c"
+  o=$(stage_file "$t/c" "$VHOST" "$VHOST") && mv -f "$o" "$VHOST"; rm -rf "$t"
+  nginx_t >/dev/null && nginx_reload >/dev/null; rm -f "$STATE/pending"
+  VER=$(cp_version); write_state paused "interrupted run left an invalid nginx config; block removed" failed; exit 1
+}
+
+# ---------- commands ----------
+need_root() { [ "$(id -u)" -eq 0 ] || { echo "run as root" >&2; exit 4; }; }
+begin_run() { # MODE
+  need_root
+  mkdir -p "$STATE"; chmod 700 "$STATE"
+  ( umask 077; mkdir -p "$LOCK_DIR"; : >>"$LOCK" ); chown root:root "$LOCK_DIR" "$LOCK"; chmod 700 "$LOCK_DIR"; chmod 600 "$LOCK"
+  rm -f /run/clp-phpctl.lock /run/clp-phpctl-patcher.lock /run/clp-phpctl-spawn.lock 2>/dev/null   # old world-readable locks (read-only /run in the sandbox: ignore)
+  exec 9>>"$LOCK"
+}
+
+cmd_apply() {
+  local mode=$1 wait=${2:-0} settle=${3:-0} rc
+  begin_run
+  [ "$settle" -gt 0 ] && sleep "$settle"
+  if [ "$mode" = remove ]; then flock -w 60 9 || { log WARN "another run holds the lock"; exit 1; }
+  else flock -n 9 || { log INFO "deferred: another run is active"; exit 0; }; fi
+  if ! wait_idle "$wait"; then
+    log INFO "deferred: $BUSY"
+    [ "$mode" = remove ] && { echo "cannot remove now: $BUSY" >&2; exit 1; }
+    exit 0
+  fi
+  VER=$(cp_version)
+  cleanup_stale
+  pending_recovery
+  W=$(mktemp -d "$STATE/work.XXXXXX"); trap 'rm -rf "$W"' EXIT
+  for d in "$STATE"/work.*; do [ "$d" = "$W" ] || rm -rf "$d"; done
+  plan "$mode"
+  if [ "$mode" = apply ]; then
+    out=$(nginx_t) || { log ERROR "nginx -t fails before patching; not touching anything: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; write_state paused "nginx config invalid before patching" failed; exit 1; }
+    save_pristine
+  fi
+  run_transaction "$mode"; rc=$?
+  case $rc in
+    11) write_state paused "cannot write temp files" failed; exit 1 ;;
+    12) write_state paused "$LINT_FAIL" failed; exit 1 ;;
+    13) write_state paused "staged file was modified before install (nothing changed)" failed; exit 1 ;;
+  esac
+  [ $rc = 0 ] && log INFO "$mode: changes applied (CloudPanel $VER)" || log INFO "$mode: nothing to change"
+  if [ "$mode" = remove ]; then
+    local i d="$PRISTINE/$VER"
+    for i in 0 1 2; do
+      [ "${EXISTS[i]}" = 1 ] && [ -z "${PROB[i]}" ] || continue
+      if [ -f "$d/${T_NAME[i]}.pristine" ]; then
+        [ "$(pl_sha "${T_PATH[i]}")" = "$(pl_sha "$d/${T_NAME[i]}.pristine")" ] && log INFO "${T_NAME[i]} is byte-identical to the saved original" || log WARN "${T_NAME[i]} differs from the saved original (CloudPanel file changed since)"
+      fi
+    done
+    local p; p=$(problems)
+    [ -n "$p" ] && { write_state paused "$p" failed; log ERROR "$p"; exit 2; }
+    write_state unpatched "removed" removed; exit 0
+  fi
+  local p; p=$(problems)
+  if [ -n "$p" ]; then write_state paused "$p" paused; log WARN "paused: $p"; exit 2; fi
+  write_state applied "" "$([ $rc = 0 ] && echo applied || echo noop)"
+  exit 0
+}
+
+live_state() { # computes arrays then prints applied|unpatched|partial
+  local i n=0 h=0
+  for i in 0 1 2; do
+    [ -f "${T_PATH[i]}" ] || continue
+    n=$((n+1)); [ "$(pl_marker_state "${T_PATH[i]}" "${T_KIND[i]}")" = ok ] && h=$((h+1))
+  done
+  if [ "$n" -gt 0 ] && [ "$h" = "$n" ]; then echo applied; elif [ "$h" = 0 ]; then echo unpatched; else echo partial; fi
+}
+
+cmd_status() {
+  local json=$1 live saved reason ver i first=1
+  live=$(live_state); saved=$(saved_field state); reason=$(saved_field reason); ver=$(cp_version)
+  [ -n "$saved" ] || saved=unpatched
+  if [ "$json" = 1 ]; then
+    printf '{"state":"%s","reason":"%s","live":"%s","last_result":"%s","last_run":"%s","cloudpanel_version":"%s","files":{' \
+      "$saved" "$(pl_json_esc "$reason")" "$live" "$(saved_field last_result)" "$(saved_field last_run)" "$(pl_json_esc "$ver")"
+    for i in 0 1 2; do
+      [ $first = 1 ] || printf ','; first=0
+      printf '"%s":{"path":"%s","exists":%s,"block":"%s"}' "${T_NAME[i]}" "${T_PATH[i]}" "$([ -f "${T_PATH[i]}" ] && echo true || echo false)" \
+        "$([ -f "${T_PATH[i]}" ] && pl_marker_state "${T_PATH[i]}" "${T_KIND[i]}" || echo missing)"
+    done
+    printf '}}\n'
+  else
+    echo "state:   $saved${reason:+ ($reason)}"
+    echo "live:    $live"
+    echo "version: $ver  last run: $(saved_field last_run) ($(saved_field last_result))"
+    for i in 0 1 2; do printf '  %-14s block=%-8s %s\n' "${T_NAME[i]}" "$([ -f "${T_PATH[i]}" ] && pl_marker_state "${T_PATH[i]}" "${T_KIND[i]}" || echo missing)" "${T_PATH[i]}"; done
+  fi
+}
+cmd_check() {
+  local live saved; live=$(live_state); saved=$(saved_field state); : "${saved:=unpatched}"
+  echo "live=$live saved=$saved"
+  [ "$saved" = paused ] && exit 2
+  [ "$live" = applied ] && [ "$saved" = applied ] && exit 0
+  exit 1
+}
+
+usage() { echo "usage: clp-phpctl-patcher status [--json] | check | apply [--wait S] [--settle S] [--quiet] | remove [--wait S]" >&2; exit 3; }
+sub=${1:-}; [ $# -gt 0 ] && shift
+JSON=0; WAIT=0; SETTLE=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --json) JSON=1 ;; --quiet) QUIET=1 ;;
+    --wait) WAIT=${2:-}; shift ;; --settle) SETTLE=${2:-}; shift ;;
+    *) usage ;;
+  esac; shift
+done
+case $WAIT$SETTLE in *[!0-9]*|'') usage ;; esac
+case $sub in
+  status) cmd_status "$JSON" ;;
+  check)  cmd_check ;;
+  apply)  cmd_apply apply "$WAIT" "$SETTLE" ;;
+  remove) cmd_apply remove "$WAIT" 0 ;;
+  *) usage ;;
+esac

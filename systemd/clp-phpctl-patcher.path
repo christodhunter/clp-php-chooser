@@ -1,0 +1,15 @@
+[Unit]
+Description=Watch CloudPanel files that clp-phpctl patches
+
+[Path]
+PathChanged=/home/clp/htdocs/app/files/templates/Frontend/Partial/header.html.twig
+PathChanged=/home/clp/htdocs/app/files/templates/Admin/Partial/header.html.twig
+PathChanged=/home/clp/services/nginx/sites-enabled/cloudpanel.conf
+PathChanged=/home/clp/services/nginx/sites-enabled
+# a CloudPanel update moves the whole app tree (app -> app_bak) and creates a new one
+PathChanged=/home/clp/htdocs
+PathChanged=/home/clp/htdocs/app
+Unit=clp-phpctl-patcher.service
+
+[Install]
+WantedBy=multi-user.target

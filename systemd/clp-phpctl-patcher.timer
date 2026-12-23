@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic fallback for the clp-phpctl patcher
+
+[Timer]
+OnBootSec=2min
+OnUnitInactiveSec=15min
+Unit=clp-phpctl-patcher.service
+
+[Install]
+WantedBy=timers.target

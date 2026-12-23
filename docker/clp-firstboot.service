@@ -1,0 +1,17 @@
+[Unit]
+Description=Install CloudPanel on first boot
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/clp-installed
+
+[Service]
+Type=oneshot
+# systemd sets no HOME for root units; CloudPanel's postinst runs
+# `composer self-update`, which aborts without HOME and fails dpkg configure.
+Environment=HOME=/root
+ExecStart=/usr/local/bin/clp-firstboot.sh
+RemainAfterExit=yes
+TimeoutStartSec=infinity
+
+[Install]
+WantedBy=multi-user.target

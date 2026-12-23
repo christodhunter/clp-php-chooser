@@ -1,0 +1,34 @@
+[Unit]
+Description=clp-phpctl root helper (one connection)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /opt/clp-php-chooser/helper/clp-phpctl-helper.py
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+TimeoutStartSec=15min
+RuntimeMaxSec=20min
+# ProtectHome=read-only (not yes): doctor reads /home/clp via the patcher status check. Hardening that keeps apt (spawned through systemd-run in its own unit) and the CLI working.
+PrivateTmp=yes
+ProtectHome=read-only
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# the CLI probes the panel/pool ports and plan runs apt-get update, so IP and netlink are needed
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+# NoNewPrivileges is safe here: the helper runs as root and only talks to systemd over D-Bus;
+# jobs run in separate systemd-run units that do not inherit it.
+NoNewPrivileges=yes
+# More sandboxing (L9). Not ProtectSystem: `clp-phpctl recover` (run by plan/start_job) reinstalls packages and rewrites /etc/apt.
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+# what apt/dpkg, maintainer scripts and systemctl need; no module loading, raw I/O, reboot, time, network admin, MAC, audit control
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SETUID CAP_SETGID CAP_SETPCAP CAP_SYS_CHROOT CAP_MKNOD CAP_SYS_PTRACE CAP_SYS_ADMIN CAP_AUDIT_WRITE
+SystemCallFilter=@system-service @privileged @mount

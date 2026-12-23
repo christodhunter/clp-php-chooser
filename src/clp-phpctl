@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# clp-phpctl - switch PHP versions between CloudPanel, Sury and distro packages.
+set -euo pipefail
+
+self=$(readlink -f "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
+if [ -d "$(dirname "$self")/lib" ]; then LIBDIR="$(dirname "$self")/lib"; else LIBDIR=/usr/local/lib/clp-phpctl; fi
+
+# shellcheck source=lib/common.sh
+. "$LIBDIR/common.sh"
+for f in detect php apt status doctor journal prune switch; do
+  # shellcheck source=/dev/null
+  . "$LIBDIR/$f.sh"
+done
+
+usage() {
+  cat <<H
+clp-phpctl $CLP_PHPCTL_VERSION - PHP package source switcher for CloudPanel (run as root)
+
+Usage: clp-phpctl <command> [options]
+  status   [--json]                              show every PHP version and its source
+  doctor   [--json] [--fix-safe]                 health checks (0 PASS, 1 WARN, 2 FAIL); writes only the first-run pin baseline
+  switch   <ver> <cloudpanel|sury|distro> [--dry-run] [--yes] [--allow-missing-ext=a,b]
+           [--i-know-the-panel-depends-on-this] [--json]
+  rollback <ver> [--to <timestamp>] [--json]     undo a switch from the saved state
+  recover  [--json]                              finish the rollback of an interrupted switch
+  prune    [--keep N] [--dry-run] [--json]       delete old saved states (keeps newest N, default 5, and what rollback needs)
+  --help | <command> --help | --version
+
+Log: $LOG_FILE   State: $STATE_DIR   Lock: $LOCK_FILE
+Exit codes: 0 ok, 1 failed/aborted, 2 refused or doctor FAIL, 3 usage, 4 not root,
+            5 lock busy, 6 rollback/recovery failed. Every command accepts --json.
+H
+}
+
+main() {
+  [ $# -gt 0 ] || { usage; exit "$EX_USAGE"; }
+  local cmd=$1; shift
+  case $cmd in
+    -h|--help|help) usage; exit 0 ;;
+    --version|version) echo "clp-phpctl $CLP_PHPCTL_VERSION"; exit 0 ;;
+  esac
+  # help never needs root
+  local a
+  for a in "$@"; do
+    if [ "$a" = "-h" ] || [ "$a" = "--help" ]; then
+      case $cmd in status) status_help ;; doctor) doctor_help ;; switch) switch_help ;; rollback) rollback_help ;; recover) recover_help ;; prune) prune_help ;; *) usage; exit "$EX_USAGE" ;; esac
+      exit 0
+    fi
+    [ "$a" = "--json" ] && JSON=1
+  done
+  case $cmd in status|doctor|switch|rollback|recover|prune) ;; *) die "$EX_USAGE" "unknown command '$cmd' (see --help)" ;; esac
+  require_root
+  mkdir -p "$STATE_DIR" "$(dirname "$LOG_FILE")" 2>/dev/null || true
+  touch "$LOG_FILE" 2>/dev/null && chmod 600 "$LOG_FILE" 2>/dev/null || true
+  command -v flock >/dev/null || die "$EX_FAIL" "flock is required"
+  case $cmd in
+    status) cmd_status "$@" ;;
+    doctor) cmd_doctor "$@" ;;
+    switch) cmd_switch "$@" ;;
+    rollback) cmd_rollback "$@" ;;
+    recover) cmd_recover "$@" ;;
+    prune) cmd_prune "$@" ;;
+  esac
+}
+
+main "$@"

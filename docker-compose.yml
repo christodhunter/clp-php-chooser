@@ -1,0 +1,30 @@
+# CloudPanel test box. Use ./clp.sh instead of calling compose directly.
+#
+# Persistence: all state lives in the container's filesystem. It survives
+# `stop`/`start`, Docker Desktop restarts and reboots (restart: unless-stopped).
+# It is LOST by `docker compose down` / `docker rm`. Use ./clp.sh snapshot first.
+services:
+  cloudpanel:
+    build:
+      context: .
+      args:
+        UBUNTU_VERSION: "24.04"
+        DB_ENGINE: MYSQL_8.4
+    image: ${CLP_IMAGE:-clp-test:base}
+    container_name: clp-test
+    hostname: clp-test
+    # systemd needs this on Docker Desktop (cgroup v2). Local test box only.
+    privileged: true
+    restart: unless-stopped
+    tmpfs:
+      - /run
+      - /run/lock
+    stop_signal: SIGRTMIN+3
+    stop_grace_period: 60s
+    ports:
+      - "8443:8443"   # CloudPanel UI  -> https://localhost:8443
+      - "127.0.0.1:8080:80"     # sites (http), this Mac only
+      - "127.0.0.1:8444:443"    # sites (https), e.g. https://wp82.localhost:8444/
+    volumes:
+      # Add-on source and probe script, editable from the host (not snapshotted).
+      - .:/workspace

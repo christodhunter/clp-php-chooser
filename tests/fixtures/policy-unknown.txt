@@ -1,0 +1,6 @@
+php8.3-gd:
+  Installed: 1.0-local
+  Candidate: 1.0-local
+  Version table:
+ *** 1.0-local 100
+        100 /var/lib/dpkg/status

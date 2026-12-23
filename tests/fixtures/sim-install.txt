@@ -1,0 +1,5 @@
+Inst php8.3-fpm [8.3.38-1+clp-noble] (8.3.38-1+debsuryorg24.04.1+1 Sury:noble [arm64])
+Inst php8.3-imagick (3.8.0-1+debsuryorg24.04.1+1 Sury:noble [arm64])
+Remv php8.3-gone [1.0]
+Inst libpcre2-8-0 [10.42] (10.49 Sury:noble [arm64])
+Conf php8.3-fpm (8.3.38 Sury:noble [arm64])

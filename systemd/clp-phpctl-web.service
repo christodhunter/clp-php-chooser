@@ -1,0 +1,32 @@
+[Unit]
+Description=clp-phpctl web service (unprivileged)
+Requires=clp-phpctl-web.socket
+After=clp-phpctl-web.socket
+
+[Service]
+Type=simple
+User=clp-phpctl
+Group=clp-phpctl
+ExecStart=/usr/bin/python3 -I /opt/clp-php-chooser/web/clp-phpctl-web.py
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=128M
+TasksMax=64
+# Only the helper socket and the CSRF secret are needed.
+InaccessiblePaths=/root

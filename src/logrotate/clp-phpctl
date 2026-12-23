@@ -1,0 +1,12 @@
+# clp-phpctl: the CLI log (full apt output of every switch), the root helper audit log and the patcher log.
+# All writers open the files in append mode per write, so no copytruncate/postrotate is needed.
+/var/log/clp-phpctl.log /var/log/clp-phpctl-helper.log /var/log/clp-phpctl-patcher.log {
+    weekly
+    maxsize 20M
+    rotate 8
+    compress
+    delaycompress
+    missingok
+    notifempty
+    create 0600 root root
+}

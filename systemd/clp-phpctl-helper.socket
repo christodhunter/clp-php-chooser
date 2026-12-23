@@ -1,0 +1,14 @@
+[Unit]
+Description=clp-phpctl root helper socket
+
+[Socket]
+ListenStream=/run/clp-phpctl/helper.sock
+SocketUser=root
+SocketGroup=clp-phpctl
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=8
+
+[Install]
+WantedBy=sockets.target

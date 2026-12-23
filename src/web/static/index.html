@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>PHP versions - CloudPanel</title>
+  <link rel="stylesheet" href="/phpctl/app.css">
+  <script src="/phpctl/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="header">
+    <div class="logo" aria-hidden="true">CLP</div>
+    <nav class="nav-link-container" aria-label="Main">
+      <a href="/sites/">Sites</a>
+      <a href="/phpctl/" aria-current="page" class="current">PHP versions</a>
+    </nav>
+  </header>
+
+  <main id="main" class="container-limited-width" tabindex="-1">
+    <div class="page-header">
+      <h1>PHP versions</h1>
+      <div class="actions">
+        <button type="button" id="btn-refresh" class="btn">Refresh</button>
+        <button type="button" id="btn-doctor" class="btn btn-blue">Run doctor</button>
+      </div>
+    </div>
+
+    <div id="alert" class="alert" role="alert" hidden></div>
+
+    <section class="card" aria-labelledby="tbl-h">
+      <h2 id="tbl-h" class="visually-hidden">Installed PHP versions</h2>
+      <div class="table-wrap">
+        <table class="table" id="versions">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">Source</th>
+              <th scope="col">Build</th>
+              <th scope="col">FPM</th>
+              <th scope="col">Sites</th>
+              <th scope="col">Updates</th>
+              <th scope="col">Extensions</th>
+              <th scope="col">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="rows"><tr><td colspan="8" class="muted">Loading...</td></tr></tbody>
+        </table>
+      </div>
+      <p id="distro-note" class="muted" hidden>Distro packages are only offered for PHP versions this operating system release ships.</p>
+    </section>
+
+    <section class="card" id="job-card" aria-labelledby="job-h" hidden>
+      <div class="card-head">
+        <h2 id="job-h">Job</h2>
+        <span id="job-status" class="badge" role="status"></span>
+      </div>
+      <p id="job-title" class="muted"></p>
+      <pre id="job-log" class="log" tabindex="0" aria-label="Job output"></pre>
+    </section>
+
+    <section class="card" id="doctor-card" aria-labelledby="doc-h" hidden>
+      <div class="card-head"><h2 id="doc-h">Doctor</h2><span id="doctor-result" class="badge"></span></div>
+      <ul id="doctor-list" class="checks"></ul>
+    </section>
+  </main>
+
+  <dialog id="dlg" aria-labelledby="dlg-title">
+    <form method="dialog" id="dlg-form">
+      <h2 id="dlg-title">Confirm switch</h2>
+      <p id="dlg-sub"></p>
+      <pre id="dlg-plan" class="log" tabindex="0" aria-label="Planned changes"></pre>
+      <div class="dlg-actions">
+        <button type="button" id="dlg-cancel" class="btn">Cancel</button>
+        <button type="button" id="dlg-ok" class="btn btn-blue">Switch</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>
