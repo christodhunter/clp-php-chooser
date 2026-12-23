@@ -1,7 +1,12 @@
 # common.sh - constants, logging, output, JSON helpers, locking. Sourced by clp-phpctl.
 # shellcheck shell=bash
 
-CLP_PHPCTL_VERSION="0.1.0"
+# The VERSION file is the single source: next to the libs when installed, at the repository root in a source tree.
+CLP_PHPCTL_VERSION=unknown
+for _v in "$(dirname "${BASH_SOURCE[0]}")/VERSION" "$(dirname "${BASH_SOURCE[0]}")/../../VERSION"; do
+  if [ -r "$_v" ]; then read -r CLP_PHPCTL_VERSION <"$_v" || true; break; fi
+done
+unset _v
 
 # ---- test mode (L8) -------------------------------------------------------------------------------------------------
 # Test hooks and path overrides (CLP_PHPCTL_TEST_*, CLP_PHPCTL_{STATE,LOG,LOCK,CONF,HELPER_CONF,SURY_FPR_FILE}, helper.conf

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0 - installable on existing CloudPanel servers
+
+- `VERSION` is the single source of the version (`clp-phpctl --version`).
+- `scripts/build-release.sh` builds `dist/clp-phpctl-<version>.tar.gz` + `.sha256` (server files only, root-owned, no macOS
+  metadata, reproducible for a commit).
+- `scripts/get-clp-phpctl.sh` installs or upgrades from a tarball or https URL with a required sha256, preflight checks,
+  `--cli-only` / `--with-web`, `--allow-untested` (only Ubuntu 24.04 arm64 is tested).
+- New `clp-phpctl-uninstall` (`--web-only`, `--keep-pins`); the web uninstaller is now kept on the server.
+- Uninstalling the web add-on no longer deletes `/etc/clp-phpctl/clp-phpctl.conf`.
+- Tests: `tests/release.sh`.
+
 ## Unreleased - web page hides distro targets this release does not ship
 
 - The source selector listed "distro (not available)" for every PHP version the distro archive lacks (on Ubuntu noble all but

@@ -31,8 +31,9 @@ rm -f /etc/systemd/system/clp-phpctl-helper.socket /etc/systemd/system/clp-phpct
 systemctl reset-failed "clp-phpctl-patcher*" >/dev/null 2>&1 || true
 systemctl daemon-reload
 rm -rf /opt/clp-php-chooser /run/clp-phpctl /var/lib/clp-phpctl/jobs "$BK" /var/lib/clp-phpctl/pristine /var/lib/clp-phpctl/patch-state.json /var/lib/clp-phpctl/pending /var/lib/clp-phpctl/work.*
-# /etc/clp-phpctl: everything goes except the test-mode marker of a running test (it belongs to the test runner, not to the add-on)
-find /etc/clp-phpctl -mindepth 1 ! -name test-mode -delete 2>/dev/null || true
+# /etc/clp-phpctl: the web add-on's files go; clp-phpctl.conf is CLI configuration and stays, as does the test-mode marker
+# of a running test (it belongs to the test runner, not to the add-on)
+find /etc/clp-phpctl -mindepth 1 ! -name test-mode ! -name clp-phpctl.conf -delete 2>/dev/null || true
 rmdir /etc/clp-phpctl 2>/dev/null || true
 id clp-phpctl >/dev/null 2>&1 && userdel clp-phpctl || true
 getent group clp-phpctl >/dev/null && groupdel clp-phpctl || true
@@ -40,6 +41,7 @@ say "uninstalled. panel /login=$(code "$PANEL_URL/login")."
 cat <<'N'
 Kept on purpose (not part of the add-on's files; remove by hand if you want them gone):
   - the CLI /usr/local/sbin/clp-phpctl and /usr/local/lib/clp-phpctl, /etc/logrotate.d/clp-phpctl
+    (remove them with clp-phpctl-uninstall), and /etc/clp-phpctl/clp-phpctl.conf if you created one
   - /var/lib/clp-phpctl (saved pre-switch states, current.json, cloudpanel-pref.sha256) and the logs /var/log/clp-phpctl*.log
   - the audit log /var/log/clp-phpctl-helper.log
   - the Sury source and key if a switch used them: /etc/apt/sources.list.d/php-sury.list, /etc/apt/keyrings/clp-phpctl-sury.gpg

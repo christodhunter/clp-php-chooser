@@ -4,7 +4,31 @@ Root-only Bash CLI that moves one PHP version of a CloudPanel server between pac
 (CloudPanel `+clp-<codename>` builds, Sury `packages.sury.org`, the distro archive) without
 breaking CloudPanel.
 
-## Install / run
+## Install on an existing CloudPanel server
+
+**Only Ubuntu 24.04 on arm64 has been tested.** Ubuntu/Debian on amd64 or other releases install only with
+`--allow-untested`; try that on a disposable server or a clone first. The web add-on also patches CloudPanel's nginx vhost
+and two header templates, so take a server snapshot before installing on anything that matters.
+
+Build the release on your own machine (`scripts/build-release.sh` writes `dist/clp-phpctl-<version>.tar.gz` and `.sha256`),
+copy the tarball and `scripts/get-clp-phpctl.sh` to the server, then pass the checksum you got from the `.sha256` file:
+
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.0.tar.gz <sha256>              # CLI only
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.0.tar.gz <sha256> --with-web   # CLI + /phpctl/ page
+    sudo clp-phpctl doctor
+
+The first argument may instead be an `https://` URL of the tarball. The checksum is required and there is no default
+download URL: take the checksum from a source you trust, not from the same place as an unknown download.
+Do not pipe a download into a shell.
+
+- **Upgrade:** run the same command with the new tarball and checksum. Without `--cli-only`/`--with-web` it keeps what is
+  installed. `/etc/clp-phpctl` (configuration, CSRF secret) and `/var/lib/clp-phpctl` (saved states) are kept. It refuses
+  while a switch is running or an interrupted one is pending.
+- **Uninstall:** `sudo clp-phpctl-uninstall` removes the web add-on and the CLI; `--web-only` removes just the page, helper
+  and watcher. It keeps saved states, `clp-phpctl.conf` and logs, and refuses while a PHP version is still pinned to
+  Sury/distro (switch it back first, or pass `--keep-pins`). A Sury source and key added by a switch also stay.
+
+## Install from a source tree / run
 
     sudo src/install.sh              # /usr/local/sbin/clp-phpctl + /usr/local/lib/clp-phpctl
     clp-phpctl status [--json]
@@ -99,7 +123,8 @@ logins in `test-sites/credentials.txt`, not committed). Each footer shows the ru
     docker exec clp-test bash /workspace/tests/unit.sh          # pure logic, fixtures in tests/fixtures
     docker exec clp-test bash /workspace/tests/integration.sh   # needs the clean CloudPanel baseline
 
-    docker exec clp-test bash /workspace/tests/run-all.sh       # every suite incl. tests/security-*.sh (h1, m1-m5, li), prune.sh, builtin-ext.sh, status-perf.sh (~40 min)
+    scripts/build-release.sh                                    # host; tests/release.sh needs the tarball
+    docker exec clp-test bash /workspace/tests/run-all.sh       # every suite incl. tests/security-*.sh (h1, m1-m5, li), prune.sh, builtin-ext.sh, status-perf.sh, release.sh (~40 min)
 
 Test hooks (`CLP_PHPCTL_TEST_FAIL_AFTER_INSTALL=1`, `CLP_PHPCTL_TEST_MISSING_EXT=a,b`,
 `CLP_PHPCTL_TEST_PAUSE_AFTER=<begun|prestate|sources|pin|pin_written|install|installed|plan_env>` (sleeps there so a test can
