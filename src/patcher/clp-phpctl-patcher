@@ -230,7 +230,7 @@ run_transaction() { # MODE apply|remove
     staged_ok 0 || { rm -f "${TMP[@]}" 2>/dev/null; rm -f "$STATE/pending"; log ERROR "staged nginx file was replaced; nothing changed"; return 13; }
     mv -f "${TMP[0]}" "$VHOST"; TOUCHED+=(0)
     hook_kill after_nginx_mv
-    out=$(nginx_t) || { rm -f "${TMP[@]}" 2>/dev/null; log ERROR "nginx -t: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-300)"; rollback "nginx -t failed with the candidate"; }
+    out=$(nginx_t) || { rm -f "${TMP[@]}" 2>/dev/null; log ERROR "nginx -t: $(printf '%s' "$out" | pl_nginx_err)"; rollback "nginx -t failed with the candidate"; }
   fi
   for i in 1 2; do
     [ "${CHG[i]}" = 1 ] || continue
@@ -238,7 +238,7 @@ run_transaction() { # MODE apply|remove
     mv -f "${TMP[i]}" "${T_PATH[i]}"; TOUCHED+=($i)
   done
   purge_cache
-  if [ "${CHG[0]}" = 1 ]; then out=$(nginx_reload) || rollback "nginx reload failed: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; fi
+  if [ "${CHG[0]}" = 1 ]; then out=$(nginx_reload) || rollback "nginx reload failed: $(printf '%s' "$out" | pl_nginx_err 200)"; fi
   [ "$mode" = apply ] && HEALTH_HOOK=1
   REQUIRE_PHPCTL=$([ "$mode" = apply ] && echo 1 || echo 0)
   out=$(health "$base_login") || rollback "health check failed: $out"
@@ -264,7 +264,7 @@ begin_run() { # MODE
   need_root
   mkdir -p "$STATE"; chmod 700 "$STATE"
   ( umask 077; mkdir -p "$LOCK_DIR"; : >>"$LOCK" ); chown root:root "$LOCK_DIR" "$LOCK"; chmod 700 "$LOCK_DIR"; chmod 600 "$LOCK"
-  rm -f /run/clp-phpctl.lock /run/clp-phpctl-patcher.lock /run/clp-phpctl-spawn.lock 2>/dev/null   # old world-readable locks (read-only /run in the sandbox: ignore)
+  rm -f /run/clp-phpctl.lock /run/clp-phpctl-patcher.lock /run/clp-phpctl-spawn.lock 2>/dev/null   # old world-readable locks
   exec 9>>"$LOCK"
 }
 
@@ -286,7 +286,7 @@ cmd_apply() {
   for d in "$STATE"/work.*; do [ "$d" = "$W" ] || rm -rf "$d"; done
   plan "$mode"
   if [ "$mode" = apply ]; then
-    out=$(nginx_t) || { log ERROR "nginx -t fails before patching; not touching anything: $(printf '%s' "$out" | tr '\n' ' ' | cut -c1-200)"; write_state paused "nginx config invalid before patching" failed; exit 1; }
+    out=$(nginx_t) || { log ERROR "nginx -t fails before patching; not touching anything: $(printf '%s' "$out" | pl_nginx_err)"; write_state paused "nginx config invalid before patching" failed; exit 1; }
     save_pristine
   fi
   run_transaction "$mode"; rc=$?

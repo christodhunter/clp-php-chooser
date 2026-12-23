@@ -5,7 +5,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SUITES=(unit.sh integration.sh web-unit.sh web-install.sh web-auth.sh web-api.sh
-        patcher-unit.sh patcher-install.sh patcher-update.sh patcher-fail.sh patcher-uninstall.sh patcher-real-update.sh
+        patcher-unit.sh patcher-sandbox.sh patcher-install.sh patcher-update.sh patcher-fail.sh patcher-uninstall.sh patcher-real-update.sh
         security-h1.sh security-m1.sh security-m2.sh security-m3.sh security-m4.sh
         security-m5.sh security-li.sh prune.sh builtin-ext.sh status-perf.sh
         release.sh)   # last: uninstalls and reinstalls the add-on from a release tarball

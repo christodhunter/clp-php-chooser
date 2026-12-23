@@ -10,12 +10,14 @@ SuccessExitStatus=2
 TimeoutStartSec=900
 Nice=10
 # Sandbox (L9). The patcher needs: read/write in /home/clp (vhost, Twig templates, Twig cache), /var/lib/clp-phpctl (state,
-# pristine copies, work dirs), /var/log (its log, nginx -t logs) and /run/clp-phpctl-locks (RuntimeDirectory below); it talks
+# pristine copies, work dirs), /var/log (its log, nginx -t logs) and /run/clp-phpctl-locks (RuntimeDirectory below).
+# `nginx -t` also writes: it opens the pid file (/run/clp-nginx.pid; the whole of /run because a single-file path fails when
+# the file does not exist) and creates/chowns its temp dirs under /var/lib/nginx. Tests: tests/patcher-sandbox.sh. It talks
 # to systemd (reload clp-nginx) and curls the panel on 127.0.0.1; runuser drops to the clp user for the Twig lint, fuser/pgrep
 # read /proc of other users (CAP_SYS_PTRACE, CAP_DAC_READ_SEARCH). Everything else is closed.
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/home/clp /var/lib/clp-phpctl /var/log
+ReadWritePaths=/home/clp /var/lib/clp-phpctl /var/log /run -/var/lib/nginx
 RuntimeDirectory=clp-phpctl-locks
 RuntimeDirectoryMode=0700
 RuntimeDirectoryPreserve=yes

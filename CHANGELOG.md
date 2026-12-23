@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.1 - patcher works where its sandbox really makes /run read-only
+
+- **Fix:** the patcher service failed `nginx -t` with `open() "/run/clp-nginx.pid" failed (30: Read-only file system)` and
+  paused with "nginx config invalid before patching" (seen on Ubuntu 26.04 amd64), so the watcher could not re-apply the
+  menu link and nginx block. Its `ReadWritePaths` now includes `/run` and `/var/lib/nginx` (`nginx -t` also chowns its temp
+  dirs there). The test container's systemd 255 left `/run` writable in this unit, which is why the tests did not catch it.
+- The patcher log drops nginx `[warn]` lines before truncating, so the `[emerg]`/`[error]` line is always visible.
+- Test: `tests/patcher-sandbox.sh`.
+- Upgrade: run `get-clp-phpctl.sh` with the 0.1.1 tarball. A hand-made `ReadWritePaths=/run` drop-in can then be removed.
+
 ## 0.1.0 - installable on existing CloudPanel servers
 
 - `VERSION` is the single source of the version (`clp-phpctl --version`).

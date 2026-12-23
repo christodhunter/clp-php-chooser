@@ -16,6 +16,9 @@ pl_test_mode() {
 # pl_hook NAME [VALUE=1] -> 0 when test mode is on and $NAME equals VALUE
 pl_hook() { [ "${!1:-}" = "${2:-1}" ] && pl_test_mode; }
 
+# pl_nginx_err [MAX]: nginx output on stdin -> one log line without the [warn] lines, so that truncating it to MAX
+# characters (default 300) cannot cut off the [emerg]/[error] that made it fail
+pl_nginx_err() { grep -v '\[warn\]' | tr '\n' ' ' | cut -c1-"${1:-300}"; }
 pl_begin() { case $1 in nginx) echo '# BEGIN clp-php-chooser' ;; twig) echo '{# BEGIN clp-php-chooser #}' ;; esac; }
 pl_end()   { case $1 in nginx) echo '# END clp-php-chooser' ;; twig) echo '{# END clp-php-chooser #}' ;; esac; }
 

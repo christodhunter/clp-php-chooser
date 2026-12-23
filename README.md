@@ -7,14 +7,15 @@ breaking CloudPanel.
 ## Install on an existing CloudPanel server
 
 **Only Ubuntu 24.04 on arm64 has been tested.** Ubuntu/Debian on amd64 or other releases install only with
-`--allow-untested`; try that on a disposable server or a clone first. The web add-on also patches CloudPanel's nginx vhost
+`--allow-untested`; try that on a disposable server or a clone first. On one user's Ubuntu 26.04 amd64 server a CLI switch of PHP 8.3 to Sury and
+back has succeeded; the web page needed the 0.1.1 fix there. That platform is still not covered by the automated tests. The web add-on also patches CloudPanel's nginx vhost
 and two header templates, so take a server snapshot before installing on anything that matters.
 
 Build the release on your own machine (`scripts/build-release.sh` writes `dist/clp-phpctl-<version>.tar.gz` and `.sha256`),
 copy the tarball and `scripts/get-clp-phpctl.sh` to the server, then pass the checksum you got from the `.sha256` file:
 
-    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.0.tar.gz <sha256>              # CLI only
-    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.0.tar.gz <sha256> --with-web   # CLI + /phpctl/ page
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.1.tar.gz <sha256>              # CLI only
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.1.tar.gz <sha256> --with-web   # CLI + /phpctl/ page
     sudo clp-phpctl doctor
 
 The first argument may instead be an `https://` URL of the tarball. The checksum is required and there is no default
