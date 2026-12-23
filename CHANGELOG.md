@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.2 - doctor in a modal, one-command install
+
+- Web page: "Run doctor" opens a modal that shows "Doctor is running..." and then the results or the error. The card below
+  the table, which was off screen on short screens, is gone.
+- `scripts/build-release.sh` also writes `dist/install.sh`, the installer stamped with the release's version, tarball URL and
+  sha256. Attach it to the GitHub release with the tarball and `.sha256`; then
+  `curl -fsSL .../releases/latest/download/install.sh | sudo bash` installs that release.
+- The installer can be piped into bash; a truncated download runs nothing. The form with a tarball and sha256 is unchanged.
+- MIT licence (`LICENSE`, included in the release tarball).
+
 ## 0.1.1 - patcher works where its sandbox really makes /run read-only
 
 - **Fix:** the patcher service failed `nginx -t` with `open() "/run/clp-nginx.pid" failed (30: Read-only file system)` and

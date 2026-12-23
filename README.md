@@ -11,18 +11,35 @@ breaking CloudPanel.
 back has succeeded; the web page needed the 0.1.1 fix there. That platform is still not covered by the automated tests. The web add-on also patches CloudPanel's nginx vhost
 and two header templates, so take a server snapshot before installing on anything that matters.
 
-Build the release on your own machine (`scripts/build-release.sh` writes `dist/clp-phpctl-<version>.tar.gz` and `.sha256`),
-copy the tarball and `scripts/get-clp-phpctl.sh` to the server, then pass the checksum you got from the `.sha256` file:
+One command, which installs the latest release (CLI only):
 
-    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.1.tar.gz <sha256>              # CLI only
-    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.1.tar.gz <sha256> --with-web   # CLI + /phpctl/ page
+    curl -fsSL https://github.com/christodhunter/clp-php-chooser/releases/latest/download/install.sh | sudo bash
+
+Options go after `bash -s --`, for example to add the web page:
+
+    curl -fsSL https://github.com/christodhunter/clp-php-chooser/releases/latest/download/install.sh | sudo bash -s -- --with-web
     sudo clp-phpctl doctor
 
-The first argument may instead be an `https://` URL of the tarball. The checksum is required and there is no default
-download URL: take the checksum from a source you trust, not from the same place as an unknown download.
-Do not pipe a download into a shell.
+A particular version:
 
-- **Upgrade:** run the same command with the new tarball and checksum. Without `--cli-only`/`--with-web` it keeps what is
+    curl -fsSL https://github.com/christodhunter/clp-php-chooser/releases/download/v0.1.2/install.sh | sudo bash -s -- --with-web
+
+These work once a release that contains `install.sh` is published (0.1.2 is the first that builds one). Each release's
+`install.sh` downloads that release's tarball over https and installs nothing unless it matches the sha256 built into the
+script. This protects against a damaged or swapped tarball, not against a compromised GitHub repository or account, which
+could replace the script too. To read it first, download it, inspect it and run `sudo bash install.sh --with-web`.
+
+To install without that: build the release on your own machine (`scripts/build-release.sh` writes
+`dist/clp-phpctl-<version>.tar.gz`, `.sha256` and `install.sh`), copy the tarball and `scripts/get-clp-phpctl.sh` to the
+server, then pass the checksum from the `.sha256` file:
+
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.2.tar.gz <sha256>              # CLI only
+    sudo bash get-clp-phpctl.sh ./clp-phpctl-0.1.2.tar.gz <sha256> --with-web   # CLI + /phpctl/ page
+
+The first argument may instead be an `https://` URL of the tarball. With an explicit tarball the checksum is required:
+take it from a source you trust, not from the same place as an unknown download.
+
+- **Upgrade:** run the one-line command again, or the manual one with the new tarball and checksum. Without `--cli-only`/`--with-web` it keeps what is
   installed. `/etc/clp-phpctl` (configuration, CSRF secret) and `/var/lib/clp-phpctl` (saved states) are kept. It refuses
   while a switch is running or an interrupted one is pending.
 - **Uninstall:** `sudo clp-phpctl-uninstall` removes the web add-on and the CLI; `--web-only` removes just the page, helper
@@ -140,3 +157,9 @@ inherited through `sudo`/cron can therefore not switch a hook on.
 
 An admin page at `/phpctl/` (nginx auth_request, unprivileged web service, root helper): see `docs/web-addon.md`. Install with `sudo src/web/install-web.sh`.
 The installer also adds a "PHP Sources" link to the CloudPanel header (admins only) and a watcher (`clp-phpctl-patcher`, systemd path + timer + apt hook) that re-applies the link and nginx block after CloudPanel updates. It pauses and leaves files untouched if CloudPanel's files changed shape (`clp-phpctl doctor` shows why). Remove with `sudo src/web/uninstall-web.sh`. Details: `docs/web-addon.md`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
+
+This project is not affiliated with or endorsed by CloudPanel. Take a server snapshot before switching a PHP version.

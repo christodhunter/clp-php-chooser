@@ -225,10 +225,40 @@
   }
 
   // ---- doctor
+  // the page is not locked while doctor runs: the modal already blocks it, and the opener must stay focusable
+  var doctorRunning = false, doctorOpener = null;
+
+  function doctorStatus(cls, text) {
+    var p = $('doctor-status');
+    p.className = cls;
+    p.textContent = text;
+  }
+
+  function openDoctor() {
+    var d = $('doctor-dlg');
+    doctorOpener = $('btn-doctor');
+    // clear the previous run first, so it is never shown as the current one
+    $('doctor-list').textContent = '';
+    $('doctor-result').textContent = '';
+    $('doctor-result').className = 'badge';
+    doctorStatus('', 'Doctor is running...');
+    if (typeof d.showModal === 'function') d.showModal(); else d.setAttribute('open', '');
+    $('doctor-close').focus();
+    runDoctor();
+  }
+
+  function closeDoctor() {
+    var d = $('doctor-dlg');
+    if (typeof d.close === 'function') d.close(); else { d.removeAttribute('open'); doctorClosed(); }
+  }
+
+  function doctorClosed() { if (doctorOpener && doctorOpener.focus) doctorOpener.focus(); }
+
   function runDoctor() {
-    showAlert(null); setBusy(true);
+    if (doctorRunning) return;   // closed and reopened before the answer: wait for the same run
+    doctorRunning = true;
     api('GET', 'doctor').then(function (d) {
-      var card = $('doctor-card'); card.hidden = false;
+      doctorRunning = false;
       var r = $('doctor-result'); r.textContent = d.result || '';
       r.className = 'badge ' + (d.result === 'PASS' ? 'ok' : d.result === 'WARN' ? 'warn' : 'fail');
       var ul = $('doctor-list'); ul.textContent = '';
@@ -238,13 +268,15 @@
         li.appendChild(el('span', null, c.message));
         ul.appendChild(li);
       });
-      setBusy(false);
-    }).catch(function (e) { setBusy(false); showAlert('error', e.message); });
+      doctorStatus('visually-hidden', 'Doctor finished: ' + (d.result || 'no result'));   // announced, not shown
+    }).catch(function (e) { doctorRunning = false; doctorStatus('error', e.message); });
   }
 
   document.addEventListener('DOMContentLoaded', function () {
     $('btn-refresh').addEventListener('click', refresh);
-    $('btn-doctor').addEventListener('click', runDoctor);
+    $('btn-doctor').addEventListener('click', openDoctor);
+    $('doctor-close').addEventListener('click', closeDoctor);
+    $('doctor-dlg').addEventListener('close', doctorClosed);   // also fires on Escape
     $('dlg-cancel').addEventListener('click', closeDialog);
     $('dlg-ok').addEventListener('click', function () { var f = state.pending; closeDialog(); if (f) f(); });
     $('dlg').addEventListener('cancel', function () { state.pending = null; });

@@ -33,6 +33,8 @@ check "web service runs as clp-phpctl" clp-phpctl "$(systemctl is-active clp-php
 echo "    sandbox score: $(systemd-analyze security clp-phpctl-web.service --no-pager 2>/dev/null | tail -1)"
 check "web service has no TCP listener" 0 "$(ss -ltnp 2>/dev/null | grep -c python3)"
 
+check "installed page files match the source" 0 "$(for f in index.html app.js app.css; do cmp -s $here/src/web/static/$f /opt/clp-php-chooser/web/static/$f || echo $f; done | wc -l)"
+
 echo "# --- idempotent re-run"
 s1=$(sha $VHOST); $INS > /tmp/ins2.txt 2>&1; check "re-install exit code" 0 "$?"
 check "vhost byte-identical after re-install" "$s1" "$(sha $VHOST)"

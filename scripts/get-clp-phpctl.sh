@@ -9,11 +9,34 @@
 #                     (an upgrade without either option keeps what is installed)
 #   --allow-untested  continue on an OS release or CPU architecture that has not been tested
 # Uninstall:  sudo clp-phpctl-uninstall   (--web-only removes just the web page)
+#
+# The install.sh attached to a GitHub release is this script stamped with that release (scripts/build-release.sh):
+# run without <tarball> and <sha256> it downloads that release and checks it against the stamped sha256.
+#   curl -fsSL https://github.com/christodhunter/clp-php-chooser/releases/latest/download/install.sh | sudo bash
+#   ... | sudo bash -s -- --with-web
 set -euo pipefail
 umask 022
 
+# stamped by scripts/build-release.sh in dist/install.sh; empty in the repository and in the tarball
+RELEASE_VERSION=""
+RELEASE_URL=""
+RELEASE_SHA256=""
+
 die() { echo "ERROR: $*" >&2; exit "${2:-1}"; }
-usage() { sed -n '2,12p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+# a here-document, not read from the script file: there is no file when the script is piped into bash
+usage() {
+  cat <<'USAGE'
+usage: sudo bash get-clp-phpctl.sh <tarball path | https URL> <sha256> [--cli-only | --with-web] [--allow-untested]
+       sudo bash install.sh [options]      (a release's install.sh: downloads and verifies that release)
+       curl -fsSL <install.sh URL> | sudo bash -s -- [options]
+
+  --cli-only        only the clp-phpctl command (default on a new install)
+  --with-web        also the /phpctl/ admin page and the "PHP Sources" panel link
+                    (an upgrade without either option keeps what is installed)
+  --allow-untested  continue on an OS release or CPU architecture that has not been tested
+Uninstall:  sudo clp-phpctl-uninstall   (--web-only removes just the web page)
+USAGE
+}
 
 main() {
   local src="" want="" mode="" untested=0 a
@@ -27,7 +50,15 @@ main() {
       *) if [ -z "$src" ]; then src=$a; elif [ -z "$want" ]; then want=$a; else die "too many arguments" 3; fi ;;
     esac
   done
-  if [ -z "$src" ] || [ -z "$want" ]; then usage >&2; die "a tarball (path or https URL) and its sha256 are both required" 3; fi
+  if [ -z "$src" ]; then
+    [ -n "$RELEASE_URL" ] && [ -n "$RELEASE_SHA256" ] || {
+      usage >&2
+      die "this copy is not stamped with a release: pass a tarball (path or https URL) and its sha256, or use the install.sh of a release" 3
+    }
+    src=$RELEASE_URL want=$RELEASE_SHA256
+    echo "Release $RELEASE_VERSION: $RELEASE_URL"
+  fi
+  if [ -z "$want" ]; then usage >&2; die "a tarball (path or https URL) and its sha256 are both required" 3; fi
   want=$(printf '%s' "$want" | tr 'A-F' 'a-f')
   [[ $want =~ ^[0-9a-f]{64}$ ]] || die "the sha256 must be 64 hex digits" 3
   case $src in
@@ -108,4 +139,6 @@ main() {
   echo "Uninstall with: sudo clp-phpctl-uninstall   (--web-only removes just the web page)"
 }
 
-main "$@"
+# Keep this the last line. A download cut off anywhere before the closing brace is a syntax error or runs nothing;
+# stdin is closed to main so that nothing it starts can read the rest of a piped script.
+{ main "$@" </dev/null; exit; }

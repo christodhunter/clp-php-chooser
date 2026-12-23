@@ -33,6 +33,7 @@ check "status 8.3 has no reason" "" "$(reason "$r" 8.3)"
 get doctor; r=$R; check "GET doctor HTTP" 200 "$CODE"; check "doctor result" PASS "$(echo "$r" | jget data.result)"
 get jobs; r=$R; check "GET jobs HTTP" 200 "$CODE"
 for f in app.js app.css; do check "static $f via nginx" 200 "$(req $U /phpctl/$f)"; done
+check "served page has the doctor dialog" 1 "$(curl -sk -b /tmp/cj_$U $PANEL/phpctl/ | grep -c '<dialog id="doctor-dlg"')"
 get job/00000000000000000000000000000000 >/dev/null; check "unknown job id" 404 "$CODE"
 get job/not-a-job >/dev/null; check "bad job id" 400 "$CODE"
 

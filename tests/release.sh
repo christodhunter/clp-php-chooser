@@ -10,11 +10,11 @@ summary() { echo "passed=$PASS failed=$FAIL"; [ "$FAIL" -eq 0 ]; }
 VER=$(head -1 "$here/VERSION"); NAME=clp-phpctl-$VER.tar.gz
 W=$(mktemp -d /root/reltest.XXXXXX); SRV=""
 trap '[ -z "$SRV" ] || kill "$SRV" 2>/dev/null; rm -rf "$W"; rm -f /etc/clp-phpctl/clp-phpctl.conf /var/lib/clp-phpctl/reltest.keep' EXIT
-if [ ! -f "$here/dist/$NAME" ]; then echo "FAIL | dist/$NAME missing: run scripts/build-release.sh on the host"; echo "passed=0 failed=1"; exit 1; fi
-cp "$here/dist/$NAME" "$here/dist/$NAME.sha256" "$here/scripts/get-clp-phpctl.sh" "$W/"
+if [ ! -f "$here/dist/$NAME" ] || [ ! -f "$here/dist/install.sh" ]; then echo "FAIL | dist/$NAME or dist/install.sh missing: run scripts/build-release.sh on the host"; echo "passed=0 failed=1"; exit 1; fi
+cp "$here/dist/$NAME" "$here/dist/$NAME.sha256" "$here/scripts/get-clp-phpctl.sh" "$here/dist/install.sh" "$W/"
 TB=$W/$NAME; SHA=$(awk '{print $1}' "$TB.sha256")
 GET() { bash "$W/get-clp-phpctl.sh" "$@" >"$W/out.txt" 2>&1; }
-has() { grep -qF "$1" "$W/out.txt" && echo yes || { echo no; sed 's/^/    | /' "$W/out.txt" >&2; }; }
+has() { grep -qF -- "$1" "$W/out.txt" && echo yes || { echo no; sed 's/^/    | /' "$W/out.txt" >&2; }; }
 sha() { sha256sum "$1" | awk '{print $1}'; }
 panel() { curl -sk -o /dev/null -m 20 -w '%{http_code}' "https://127.0.0.1:8443$1"; }
 sites() { # "200/8.2 200/8.3 200/8.5"
@@ -39,7 +39,14 @@ check "every entry owned by 0/0" 0 "$(awk '$2!="0/0"' "$W/list" | wc -l)"
 check "modes are 644 or 755 only" 0 "$(awk '$1!="-rw-r--r--" && $1!="-rwxr-xr-x" && $1!="drwxr-xr-x"' "$W/list" | wc -l)"
 check "no tests, docker, test sites, reports or macOS metadata" 0 "$(tar -tzf "$TB" | grep -cE '/(tests|docker|test-sites|reports|backup-before-fix)/|/\._|DS_Store|__pycache__|Dockerfile|credentials')"
 mkdir "$W/x"; tar -xzf "$TB" -C "$W/x"; R=$W/x/clp-phpctl-$VER
+check "LICENSE is in the tarball" 0 "$([ -s "$R/LICENSE" ]; echo $?)"
 check "tarball content equals the working tree" 0 "$(cd "$R" && find . -type f | while read -r f; do cmp -s "$f" "$here/$f" || echo "$f"; done | wc -l)"
+
+REPO=christodhunter/clp-php-chooser; RELPATH=$REPO/releases/download/v$VER
+stamp() { grep -c "^$1=\"$2\"\$" "$W/install.sh"; }
+check "install.sh stamped: version, URL, sha256" "1 1 1" "$(stamp RELEASE_VERSION "$VER") $(stamp RELEASE_URL "https://github.com/$RELPATH/$NAME") $(stamp RELEASE_SHA256 "$SHA")"
+check "install.sh differs from the source only in the three stamped lines" 3 "$(diff "$W/get-clp-phpctl.sh" "$W/install.sh" | grep -c '^>')"
+check "install.sh is not in the tarball; the copy in it is unstamped" "0 1" "$(tar -tzf "$TB" | grep -cE '^[^/]+/(dist/)?install\.sh$') $(grep -c '^RELEASE_SHA256=""$' "$R/scripts/get-clp-phpctl.sh")"
 
 echo "# --- start without the add-on"
 check "remove existing add-on" 0 "$(bash "$here/src/uninstall.sh" >"$W/out.txt" 2>&1; echo $?)"
@@ -54,6 +61,16 @@ check "checksum mismatch: nothing installed" "no no" "$(installed) $(webfiles)"
 cp "$TB" "$W/tampered.tar.gz"; printf x >>"$W/tampered.tar.gz"
 GET "$W/tampered.tar.gz" "$SHA"; check "tampered tarball refused" 1 "$?"
 GET "$TB"; check "missing sha256: usage error" 3 "$?"
+GET; check "unstamped script without arguments: exit" 3 "$?"; check "unstamped message" yes "$(has 'not stamped with a release')"
+bash "$W/install.sh" "$TB" >"$W/out.txt" 2>&1; check "stamped script, tarball without sha256: usage error" 3 "$?"
+bash -s -- --help <"$W/install.sh" >"$W/out.txt" 2>&1; check "piped --help: exit" 0 "$?"; check "piped --help: text" yes "$(has '--allow-untested')"
+# cut the piped script at several places, the worst being inside the last line
+size=$(stat -c %s "$W/install.sh"); ran=0
+for n in $((size/3)) $((size/2)) $((size-30)) $((size-12)) $((size-4)) $((size-2)); do
+  head -c "$n" "$W/install.sh" | bash -s -- --with-web >"$W/out.txt" 2>&1
+  grep -qE '^(Release|Installing|ERROR)' "$W/out.txt" && ran=$((ran+1))
+done
+check "truncated piped script never starts" 0 "$ran"
 GET "$TB" abc; check "short sha256: usage error" 3 "$?"
 GET "http://127.0.0.1:1/$NAME" "$SHA"; check "http URL refused" 3 "$?"
 GET "$TB" "$SHA" --cli-only --with-web; check "conflicting options refused" 3 "$?"
@@ -107,8 +124,8 @@ check "version unchanged" "clp-phpctl $NEW" "$(clp-phpctl --version)"
 fake "$TB" "$SHA" --allow-untested; check "untested release with --allow-untested" 0 "$?"
 
 echo "# --- https download"
-openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost -keyout "$W/k.pem" -out "$W/c.pem" >/dev/null 2>&1
-mkdir "$W/www"; cp "$TB" "$W/www/"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost,DNS:github.com -keyout "$W/k.pem" -out "$W/c.pem" >/dev/null 2>&1
+mkdir -p "$W/www/$RELPATH" "$W/curl"; cp "$TB" "$W/www/"; cp "$TB" "$W/install.sh" "$W/www/$RELPATH/"
 python3 -c 'import http.server,ssl,sys,functools
 h=functools.partial(http.server.SimpleHTTPRequestHandler,directory=sys.argv[1])
 s=http.server.ThreadingHTTPServer(("127.0.0.1",8765),h)
@@ -119,6 +136,21 @@ GET "https://localhost:8765/$NAME" "$SHA"; check "untrusted certificate refused"
 CURL_CA_BUNDLE=$W/c.pem GET "https://localhost:8765/$NAME" "$BAD"; check "https with wrong sha256 refused" 1 "$?"
 CURL_CA_BUNDLE=$W/c.pem GET "https://localhost:8765/$NAME" "$SHA"; check "https install: exit" 0 "$?"
 check "version after https install" "clp-phpctl $VER" "$(clp-phpctl --version)"
+
+echo "# --- piped one-command install (dist/install.sh unchanged; curl sends github.com to the local server)"
+printf 'connect-to = "github.com:443:localhost:8765"\n' >"$W/curl/.curlrc"
+PIPE() { CURL_HOME=$W/curl CURL_CA_BUNDLE=$W/c.pem bash -c 'set -o pipefail; u=$1; shift; curl -fsSL "$u" | bash -s -- "$@"' _ "https://github.com/$RELPATH/install.sh" "$@" >"$W/out.txt" 2>&1; }
+check "remove before piped install" 0 "$(clp-phpctl-uninstall >"$W/out.txt" 2>&1; echo $?)"
+printf x >>"$W/www/$RELPATH/$NAME"
+PIPE --with-web; check "piped, tampered download: exit" 1 "$?"; check "piped, tampered download: message" yes "$(has 'checksum mismatch')"
+check "piped, tampered download: nothing installed" "no no" "$(installed) $(webfiles)"
+cp "$TB" "$W/www/$RELPATH/"
+PIPE; check "piped install (no options): exit" 0 "$?"; check "piped install: version" "clp-phpctl $VER" "$(clp-phpctl --version)"
+check "piped install: cli only" no "$(webfiles)"
+PIPE --with-web; check "piped --with-web: exit" 0 "$?"; check "piped --with-web: web files" yes "$(webfiles)"
+CURL_HOME=$W/curl CURL_CA_BUNDLE=$W/c.pem bash "$W/install.sh" >"$W/out.txt" 2>&1; check "downloaded install.sh run as a file: exit" 0 "$?"
+check "no temp directory left after piped installs" 0 "$(tmpdirs)"
+up "piped"
 kill "$SRV"; SRV=""
 
 echo "# --- uninstall"

@@ -59,11 +59,6 @@
       <p id="job-title" class="muted"></p>
       <pre id="job-log" class="log" tabindex="0" aria-label="Job output"></pre>
     </section>
-
-    <section class="card" id="doctor-card" aria-labelledby="doc-h" hidden>
-      <div class="card-head"><h2 id="doc-h">Doctor</h2><span id="doctor-result" class="badge"></span></div>
-      <ul id="doctor-list" class="checks"></ul>
-    </section>
   </main>
 
   <dialog id="dlg" aria-labelledby="dlg-title">
@@ -76,6 +71,18 @@
         <button type="button" id="dlg-ok" class="btn btn-blue">Switch</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="doctor-dlg" aria-labelledby="doc-h">
+    <div class="dlg-head">
+      <h2 id="doc-h">Doctor</h2>
+      <span id="doctor-result" class="badge"></span>
+      <button type="button" id="doctor-close" class="btn">Close</button>
+    </div>
+    <div id="doctor-body" class="dlg-body" tabindex="0" role="region" aria-label="Doctor output">
+      <p id="doctor-status" role="status"></p>
+      <ul id="doctor-list" class="checks"></ul>
+    </div>
   </dialog>
 </body>
 </html>

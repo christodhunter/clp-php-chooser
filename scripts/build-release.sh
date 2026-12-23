@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds dist/clp-phpctl-<version>.tar.gz and its .sha256 from the git-tracked files an end server needs.
+# Builds dist/clp-phpctl-<version>.tar.gz, its .sha256 and dist/install.sh (the installer pinned to that tarball) from the git-tracked files an end server needs.
 # Owner root:root, modes 644/755, no macOS metadata; the same commit gives the same bytes.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -12,10 +12,10 @@ ver = open('VERSION').read().strip()
 import re
 if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+([.+-][0-9A-Za-z.+-]+)?', ver):
     raise SystemExit('bad VERSION: %r' % ver)
-paths = ['VERSION', 'README.md', 'CHANGELOG.md', 'docs', 'src', 'systemd', 'scripts/get-clp-phpctl.sh']
+paths = ['VERSION', 'LICENSE', 'README.md', 'CHANGELOG.md', 'docs', 'src', 'systemd', 'scripts/get-clp-phpctl.sh']
 files = subprocess.check_output(['git', 'ls-files', '-z', '--'] + paths).decode().split('\0')
 files = sorted(f for f in files if f)
-for need in ('VERSION', 'src/install.sh', 'src/uninstall.sh', 'src/web/install-web.sh'):
+for need in ('VERSION', 'LICENSE', 'src/install.sh', 'src/uninstall.sh', 'src/web/install-web.sh'):
     if need not in files:
         raise SystemExit('not tracked by git: ' + need)
 mtime = int(os.environ.get('SOURCE_DATE_EPOCH') or subprocess.check_output(['git', 'log', '-1', '--format=%ct']).strip())
@@ -50,4 +50,17 @@ sha = hashlib.sha256(open(out, 'rb').read()).hexdigest()
 with open(out + '.sha256', 'w') as fh:
     fh.write('%s  %s\n' % (sha, os.path.basename(out)))
 print('%s (%d bytes, %d files)\nsha256 %s' % (out, os.path.getsize(out), len(files), sha))
+
+# the release installer: not part of the tarball, because it carries the tarball's checksum
+url = 'https://github.com/christodhunter/clp-php-chooser/releases/download/v%s/%s.tar.gz' % (ver, top)
+script = open('scripts/get-clp-phpctl.sh').read()
+for name, value in (('RELEASE_VERSION', ver), ('RELEASE_URL', url), ('RELEASE_SHA256', sha)):
+    empty = '\n%s=""\n' % name
+    if script.count(empty) != 1:
+        raise SystemExit('scripts/get-clp-phpctl.sh: expected exactly one empty %s line' % name)
+    script = script.replace(empty, '\n%s="%s"\n' % (name, value))
+with open('dist/install.sh', 'w') as fh:
+    fh.write(script)
+os.chmod('dist/install.sh', 0o755)
+print('dist/install.sh -> ' + url)
 P
